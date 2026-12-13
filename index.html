@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>絲路貿易網 Silk Road Network</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#171208;color:#f3e9d2}
+header{padding:18px 16px 6px}h1{margin:0;font-size:1.55rem}.sub{color:#cbb98d;margin:6px 0;line-height:1.55}
+main{max-width:1060px;margin:auto;padding:12px}section{background:#241a0d;border:1px solid #4a381c;border-radius:14px;padding:14px;margin:12px 0}
+canvas{width:100%;height:auto;background:#2e2110;border-radius:10px;display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}label{font-size:.88rem;color:#d9c69a;display:block}
+select,input{width:100%;margin-top:4px;padding:9px;border-radius:8px;border:1px solid #6b5327;background:#171208;color:#f3e9d2;font-size:1rem}
+button{padding:10px 14px;border:0;border-radius:9px;background:#c98a2d;color:#1c1206;font-weight:700;cursor:pointer;margin:6px 6px 0 0}
+button.alt{background:#4a381c;color:#f3e9d2}button:active{transform:scale(.98)}
+table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{padding:6px;border-bottom:1px solid #4a381c;text-align:left}
+.bar{height:10px;background:#171208;border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#c98a2d,#e8c15a)}
+.stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.stat div{background:#171208;border-radius:10px;padding:10px}
+.stat b{font-size:1.25rem;display:block;color:#e8c15a}.note{color:#cbb98d;font-size:.88rem;line-height:1.6}
+footer{padding:18px 16px 34px;color:#a89268;font-size:.85rem;line-height:1.65;max-width:1060px;margin:auto}
+@media(max-width:560px){h1{font-size:1.3rem}table{font-size:.8rem}}
+</style>
+</head>
+<body>
+<header><h1>🐫 絲路貿易網</h1><p class="sub">Silk Road Network — 14 座城市、商品加價、Dijkstra 路線搜尋與商隊模擬。價格為教學示意，非歷史實價。</p></header>
+<main>
+<section><canvas id="map" width="980" height="430"></canvas>
+<p class="note">地圖為示意位置（非精確投影）。橘線＝目前選定路線；線條越粗代表該段風險越高。點選城市可設為終點。</p></section>
+<section><h2>路線規劃</h2><div class="grid">
+<label>起點<select id="selFrom"></select></label>
+<label>終點<select id="selTo"></select></label>
+<label>商品<select id="selGood"></select></label>
+<label>時代<select id="selEra"></select></label>
+<label>季節<select id="selSeason"></select></label>
+<label>最佳化目標<select id="selMode">
+<option value="shortest">最短距離</option><option value="cheapest">最便宜（含關稅/地形）</option><option value="safest">最安全（最低全損風險）</option>
+</select></label></div>
+<button id="btnRoute">搜尋路線</button><button id="btnSwap" class="alt">⇄ 交換起訖</button>
+<div class="stat" id="routeStats" style="margin-top:12px"></div>
+<p id="routeText" class="note"></p>
+<div id="legs"></div></section>
+<section><h2>商隊模擬</h2>
+<p class="note">沿目前路線逐段行進：速度受地形影響，沙漠在夏季、山地在冬季風險大增；隨機事件含沙暴、盜匪、綠洲補給與貨損。以固定種子重跑 200 支商隊，統計抵達率與利潤分布。</p>
+<button id="btnCaravan">模擬 200 支商隊</button>
+<div class="stat" id="caravanStats" style="margin-top:12px"></div><p id="caravanText" class="note"></p></section>
+<section><h2>各地價格（示意）</h2><p class="note" id="priceNote"></p><div id="priceTable"></div></section>
+<section><h2>模型說明</h2><p class="note">
+每段路的加價倍率 = 1 +（距離/1000）× 商品運輸率 × 地形係數 ×（1+風險）＋關稅率；價格沿最便宜取得路徑逐段累乘，因此離產地越遠通常越貴，中間商與風險都推高售價。
+「最安全」以 −ln(1−風險) 為邊權重做 Dijkstra，等價於最大化全程存活機率；「最便宜」權重含地形運費與過境稅；「最短」只看公里數。
+時代預設調整全網風險與關稅：漢代開拓期風險高、唐代驛站體系較穩、蒙古治下（Pax Mongolica）護照（牌子）與驛站使風險與關稅最低。
+歷史簡化：真實絲路是多條支線與海路交織的網絡、價格隨供需與政治劇烈波動、商品多經多次轉手而非單一商隊走完全程；本頁數字皆為教學示意。</p></section>
+</main>
+<footer>免責聲明：本網站為非營利教育／資訊用途的互動模型。城市位置、距離、風險、價格與利潤皆為簡化示意，不代表歷史實測數據，亦不構成任何投資或旅行建議。資料如有錯誤，歡迎指正。</footer>
+<script>
+"use strict";
+/* ---------- data ---------- */
+const CITIES=[
+{id:"changan",name:"長安",en:"Chang'an",x:94,y:38},
+{id:"dunhuang",name:"敦煌",en:"Dunhuang",x:80,y:30},
+{id:"turpan",name:"吐魯番",en:"Turpan",x:71,y:24},
+{id:"khotan",name:"和田",en:"Khotan",x:66,y:44},
+{id:"kashgar",name:"喀什",en:"Kashgar",x:58,y:36},
+{id:"ferghana",name:"大宛",en:"Ferghana",x:49,y:28},
+{id:"samarkand",name:"撒馬爾罕",en:"Samarkand",x:42,y:32},
+{id:"bukhara",name:"布哈拉",en:"Bukhara",x:36,y:34},
+{id:"balkh",name:"巴爾赫",en:"Balkh",x:40,y:46},
+{id:"merv",name:"木鹿",en:"Merv",x:30,y:42},
+{id:"rayy",name:"雷伊",en:"Rayy",x:23,y:44},
+{id:"baghdad",name:"巴格達",en:"Baghdad",x:16,y:52},
+{id:"antioch",name:"安條克",en:"Antioch",x:9,y:44},
+{id:"constantinople",name:"君士坦丁堡",en:"Constantinople",x:3,y:30}];
+const CITY={};CITIES.forEach(c=>CITY[c.id]=c);
+/* km, terrain, base risk (prob. of serious loss on the leg) */
+const EDGES=[
+["changan","dunhuang",1800,"desert",0.10],["dunhuang","turpan",800,"desert",0.09],
+["dunhuang","khotan",1400,"desert",0.16],["turpan","kashgar",1100,"oasis",0.07],
+["khotan","kashgar",500,"oasis",0.05],["kashgar","ferghana",600,"mountain",0.14],
+["kashgar","samarkand",900,"mountain",0.15],["ferghana","samarkand",500,"steppe",0.06],
+["samarkand","bukhara",270,"oasis",0.03],["samarkand","balkh",450,"mountain",0.10],
+["bukhara","merv",450,"desert",0.08],["balkh","merv",600,"steppe",0.07],
+["merv","rayy",800,"desert",0.09],["rayy","baghdad",700,"mountain",0.08],
+["baghdad","antioch",900,"desert",0.10],["antioch","constantinople",1100,"plain",0.05],
+["baghdad","constantinople",1800,"mountain",0.13],["bukhara","balkh",500,"steppe",0.06],
+["turpan","khotan",900,"desert",0.13],["ferghana","bukhara",700,"steppe",0.07]
+].map(e=>({a:e[0],b:e[1],km:e[2],terrain:e[3],risk:e[4]}));
+const TERRAIN={desert:{name:"沙漠",cost:1.6,speed:30},mountain:{name:"山地",cost:1.9,speed:22},
+steppe:{name:"草原",cost:1.0,speed:42},oasis:{name:"綠洲帶",cost:1.1,speed:36},plain:{name:"平原",cost:0.9,speed:40}};
+const GOODS=[
+{id:"silk",name:"絲綢",en:"Silk",origin:"changan",base:100,rate:0.16,unit:"匹"},
+{id:"spices",name:"香料",en:"Spices",origin:"baghdad",base:80,rate:0.20,unit:"袋"},
+{id:"glass",name:"玻璃器",en:"Glassware",origin:"antioch",base:60,rate:0.24,unit:"箱"},
+{id:"paper",name:"紙",en:"Paper",origin:"samarkand",base:25,rate:0.14,unit:"令"},
+{id:"horses",name:"良馬",en:"Horses",origin:"ferghana",base:150,rate:0.10,unit:"匹"},
+{id:"jade",name:"玉石",en:"Jade",origin:"khotan",base:120,rate:0.12,unit:"塊"}];
+const GOOD={};GOODS.forEach(g=>GOOD[g.id]=g);
+const ERAS={
+han:{name:"漢代開拓期（約前 100 年）",riskMul:1.35,toll:0.05,speedMul:0.9},
+tang:{name:"唐代驛站體系（約 700 年）",riskMul:0.85,toll:0.03,speedMul:1.05},
+mongol:{name:"蒙古治下 Pax Mongolica（約 1280 年）",riskMul:0.45,toll:0.01,speedMul:1.2}};
+const SEASONS={spring:{name:"春季",desert:1.0,mountain:1.1,steppe:1.0},
+summer:{name:"夏季",desert:1.8,mountain:0.7,steppe:1.1},
+autumn:{name:"秋季",desert:0.85,mountain:1.0,steppe:0.9},
+winter:{name:"冬季",desert:0.8,mountain:2.0,steppe:1.5}};
+function mulberry32(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function edgeBetween(a,b){return EDGES.find(e=>(e.a===a&&e.b===b)||(e.a===b&&e.b===a))||null;}
+function legRisk(edge,eraId,seasonId){
+  const era=ERAS[eraId]||ERAS.tang,sea=SEASONS[seasonId]||SEASONS.spring;
+  const sm=sea[edge.terrain]!==undefined?sea[edge.terrain]:1;
+  return Math.min(0.85,edge.risk*era.riskMul*sm);
+}
+function legCost(edge,eraId){ /* abstract transport cost units */
+  const era=ERAS[eraId]||ERAS.tang;
+  return edge.km/100*TERRAIN[edge.terrain].cost*(1+era.toll*4);
+}
+function legMarkup(edge,goodId,eraId,seasonId){
+  const g=GOOD[goodId],era=ERAS[eraId]||ERAS.tang;
+  return 1+(edge.km/1000)*g.rate*TERRAIN[edge.terrain].cost*(1+legRisk(edge,eraId,seasonId))+era.toll;
+}
+/* Dijkstra with pluggable weight */
+function dijkstra(from,to,weightFn){
+  const dist={},prev={},done=new Set();CITIES.forEach(c=>dist[c.id]=Infinity);dist[from]=0;
+  while(true){
+    let u=null,best=Infinity;
+    for(const c of CITIES)if(!done.has(c.id)&&dist[c.id]<best){best=dist[c.id];u=c.id;}
+    if(u===null)break;done.add(u);if(u===to)break;
+    for(const e of EDGES){
+      const v=e.a===u?e.b:(e.b===u?e.a:null);if(!v)continue;
+      const nd=dist[u]+weightFn(e);
+      if(nd<dist[v]-1e-12){dist[v]=nd;prev[v]=u;}
+    }
+  }
+  if(!isFinite(dist[to]))return null;
+  const path=[to];let cur=to;while(cur!==from){cur=prev[cur];if(cur===undefined)return null;path.unshift(cur);}
+  return{path,cost:dist[to]};
+}
+function pathStats(path,goodId,eraId,seasonId){
+  let km=0,cost=0,survival=1,markup=1,days=0;const legs=[];
+  for(let i=0;i<path.length-1;i++){
+    const e=edgeBetween(path[i],path[i+1]),r=legRisk(e,eraId,seasonId);
+    const era=ERAS[eraId]||ERAS.tang;
+    const d=e.km/(TERRAIN[e.terrain].speed*era.speedMul);
+    km+=e.km;cost+=legCost(e,eraId);survival*=1-r;markup*=legMarkup(e,goodId,eraId,seasonId);days+=d;
+    legs.push({from:path[i],to:path[i+1],km:e.km,terrain:e.terrain,risk:r,days:d,markup:legMarkup(e,goodId,eraId,seasonId)});
+  }
+  return{path:path.slice(),legs,km,cost,survival,risk:1-survival,markup,days};
+}
+function findPath(from,to,mode,goodId,eraId,seasonId){
+  goodId=goodId||"silk";eraId=eraId||"tang";seasonId=seasonId||"spring";
+  if(from===to)return pathStats([from],goodId,eraId,seasonId);
+  const w=mode==="cheapest"?e=>legCost(e,eraId)
+    :mode==="safest"?e=>-Math.log(1-legRisk(e,eraId,seasonId))
+    :e=>e.km;
+  const r=dijkstra(from,to,w);if(!r)return null;
+  return pathStats(r.path,goodId,eraId,seasonId);
+}
+/* cheapest-acquisition price of a good in every city (markup Dijkstra in log space) */
+const _priceCache={};
+function priceTable(goodId,eraId,seasonId){
+  const key=goodId+"|"+eraId+"|"+seasonId;
+  if(_priceCache[key])return _priceCache[key];
+  const g=GOOD[goodId],out={};
+  for(const c of CITIES){
+    if(c.id===g.origin){out[c.id]=g.base;continue;}
+    const r=dijkstra(g.origin,c.id,e=>Math.log(legMarkup(e,goodId,eraId,seasonId)));
+    out[c.id]=r?g.base*Math.exp(r.cost):Infinity;
+  }
+  _priceCache[key]=out;return out;
+}
+function priceAt(goodId,cityId,eraId,seasonId){return priceTable(goodId,eraId,seasonId)[cityId];}
+/* ---------- caravan simulation ---------- */
+function simulateCaravan(path,goodId,eraId,seasonId,rng,units){
+  units=units||100;rng=rng||Math.random;
+  const g=GOOD[goodId];let cargo=units,days=0,events=[];
+  const buyPrice=priceAt(goodId,path[0],eraId,seasonId);
+  for(let i=0;i<path.length-1&&cargo>0.5;i++){
+    const e=edgeBetween(path[i],path[i+1]),r=legRisk(e,eraId,seasonId);
+    const era=ERAS[eraId]||ERAS.tang;
+    days+=e.km/(TERRAIN[e.terrain].speed*era.speedMul)*(0.85+rng()*0.4);
+    const roll=rng();
+    if(roll<r*0.35){const lost=cargo*(0.4+rng()*0.6);cargo-=lost;events.push({leg:i,type:"bandits",lost});}
+    else if(roll<r){const lost=cargo*(0.08+rng()*0.25);cargo-=lost;
+      events.push({leg:i,type:e.terrain==="desert"?"sandstorm":e.terrain==="mountain"?"avalanche":"spoilage",lost});}
+    else if(rng()<0.12){days+=2;events.push({leg:i,type:"oasis",lost:0});}
+    cargo*=0.995; /* routine shrinkage / tolls in kind */
+  }
+  const sellPrice=priceAt(goodId,path[path.length-1],eraId,seasonId);
+  const revenue=cargo*sellPrice,cost=units*buyPrice;
+  return{arrived:cargo>0.5,cargoLeft:cargo,days,events,revenue,cost,profit:revenue-cost,
+    profitPct:cost>0?(revenue-cost)/cost:0,buyPrice,sellPrice};
+}
+function simulateMany(path,goodId,eraId,seasonId,n,seed){
+  const rng=mulberry32(seed===undefined?42:seed);const runs=[];
+  for(let i=0;i<n;i++)runs.push(simulateCaravan(path,goodId,eraId,seasonId,rng));
+  const arrived=runs.filter(r=>r.arrived).length;
+  const profits=runs.map(r=>r.profitPct).sort((a,b)=>a-b);
+  const q=p=>profits[Math.min(profits.length-1,Math.floor(p*profits.length))];
+  return{n,arrived,arrivalRate:arrived/n,
+    meanProfitPct:profits.reduce((s,x)=>s+x,0)/n,
+    medianProfitPct:q(0.5),p10ProfitPct:q(0.1),p90ProfitPct:q(0.9),
+    meanDays:runs.reduce((s,r)=>s+r.days,0)/n,
+    meanCargo:runs.reduce((s,r)=>s+r.cargoLeft,0)/n,runs};
+}
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+let currentRoute=null;
+function fillSelect(el,items,val){el.innerHTML=items.map(i=>`<option value="${i[0]}">${i[1]}</option>`).join("");if(val)el.value=val;}
+function drawMap(){
+  const cv=$("map");let ctx=null;try{ctx=cv.getContext("2d");}catch(e){ctx=null;}
+  if(!ctx)return;
+  const W=cv.width,H=cv.height,X=x=>40+x/100*(W-80),Y=y=>30+y/100*(H-70);
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle="#3a2a12";ctx.beginPath();ctx.ellipse(W*0.62,H*0.42,W*0.24,H*0.3,0,0,7);ctx.fill();
+  ctx.fillStyle="#8a6f3c";ctx.font="13px sans-serif";ctx.fillText("塔克拉瑪干沙漠（示意）",W*0.55,H*0.4);
+  const era=$("selEra").value,sea=$("selSeason").value;
+  for(const e of EDGES){
+    const a=CITY[e.a],b=CITY[e.b],r=legRisk(e,era,sea);
+    ctx.strokeStyle="rgba(220,190,130,0.45)";ctx.lineWidth=1+r*14;
+    ctx.beginPath();ctx.moveTo(X(a.x),Y(a.y));ctx.lineTo(X(b.x),Y(b.y));ctx.stroke();
+  }
+  if(currentRoute&&currentRoute.path.length>1){
+    ctx.strokeStyle="#ff9d2e";ctx.lineWidth=4;ctx.beginPath();
+    currentRoute.path.forEach((id,i)=>{const c=CITY[id];i?ctx.lineTo(X(c.x),Y(c.y)):ctx.moveTo(X(c.x),Y(c.y));});
+    ctx.stroke();
+  }
+  for(const c of CITIES){
+    ctx.fillStyle=c.id===$("selFrom").value?"#7ee787":c.id===$("selTo").value?"#ff7b72":"#e8c15a";
+    ctx.beginPath();ctx.arc(X(c.x),Y(c.y),6,0,7);ctx.fill();
+    ctx.fillStyle="#f3e9d2";ctx.font="bold 14px sans-serif";ctx.fillText(c.name,X(c.x)-14,Y(c.y)-11);
+  }
+}
+function renderRoute(){
+  const from=$("selFrom").value,to=$("selTo").value,good=$("selGood").value,
+        era=$("selEra").value,sea=$("selSeason").value,mode=$("selMode").value;
+  currentRoute=findPath(from,to,mode,good,era,sea);
+  const r=currentRoute,g=GOOD[good];
+  const buy=priceAt(good,from,era,sea),sell=priceAt(good,to,era,sea);
+  $("routeStats").innerHTML=
+   `<div>總距離<b>${r.km.toLocaleString()} km</b></div><div>預估天數<b>${r.days.toFixed(0)} 天</b></div>`+
+   `<div>全程嚴重貨損風險<b>${(r.risk*100).toFixed(1)}%</b></div><div>運輸成本指數<b>${r.cost.toFixed(1)}</b></div>`+
+   `<div>${CITY[from].name}買價<b>${buy.toFixed(1)}</b></div><div>${CITY[to].name}賣價<b>${sell.toFixed(1)}</b></div>`;
+  $("routeText").textContent="路線："+r.path.map(id=>CITY[id].name).join(" → ")+
+    `（${g.name}沿此路線加價倍率 ×${r.markup.toFixed(2)}；價格單位為示意銀兩/${g.unit}）`;
+  $("legs").innerHTML="<table><tr><th>路段</th><th>地形</th><th>距離</th><th>天數</th><th>風險</th><th>加價</th></tr>"+
+    r.legs.map(l=>`<tr><td>${CITY[l.from].name}→${CITY[l.to].name}</td><td>${TERRAIN[l.terrain].name}</td><td>${l.km} km</td><td>${l.days.toFixed(0)}</td><td>${(l.risk*100).toFixed(1)}%</td><td>×${l.markup.toFixed(3)}</td></tr>`).join("")+"</table>";
+  renderPrices();drawMap();
+}
+function renderPrices(){
+  const good=$("selGood").value,era=$("selEra").value,sea=$("selSeason").value,g=GOOD[good];
+  const t=priceTable(good,era,sea),max=Math.max.apply(null,Object.values(t));
+  $("priceNote").textContent=`${g.name}產地：${CITY[g.origin].name}（基準價 ${g.base}）。價格沿最便宜取得路徑逐段累乘加價（示意）。`;
+  $("priceTable").innerHTML="<table><tr><th>城市</th><th>價格</th><th>相對產地</th><th style='width:38%'></th></tr>"+
+   CITIES.slice().sort((a,b)=>t[a.id]-t[b.id]).map(c=>
+    `<tr><td>${c.name} ${c.en}</td><td>${t[c.id].toFixed(1)}</td><td>×${(t[c.id]/g.base).toFixed(2)}</td>`+
+    `<td><div class="bar"><i style="width:${(t[c.id]/max*100).toFixed(1)}%"></i></div></td></tr>`).join("")+"</table>";
+}
+function runCaravans(){
+  if(!currentRoute)renderRoute();
+  const s=simulateMany(currentRoute.path,$("selGood").value,$("selEra").value,$("selSeason").value,200,20261214);
+  const pct=x=>(x*100>=0?"+":"")+(x*100).toFixed(0)+"%";
+  $("caravanStats").innerHTML=
+   `<div>抵達率<b>${(s.arrivalRate*100).toFixed(0)}%</b></div><div>平均天數<b>${s.meanDays.toFixed(0)} 天</b></div>`+
+   `<div>平均剩餘貨量<b>${s.meanCargo.toFixed(0)}/100</b></div><div>利潤中位數<b>${pct(s.medianProfitPct)}</b></div>`+
+   `<div>利潤 P10–P90<b>${pct(s.p10ProfitPct)} ~ ${pct(s.p90ProfitPct)}</b></div>`;
+  $("caravanText").textContent="高風險路段可能血本無歸，但產地與終點價差也可能帶來數倍利潤——這正是絲路貿易高風險高報酬的來源（示意模型）。";
+}
+function init(){
+  fillSelect($("selFrom"),CITIES.map(c=>[c.id,c.name+" "+c.en]),"changan");
+  fillSelect($("selTo"),CITIES.map(c=>[c.id,c.name+" "+c.en]),"constantinople");
+  fillSelect($("selGood"),GOODS.map(g=>[g.id,g.name+"（產地 "+CITY[g.origin].name+"）"]),"silk");
+  fillSelect($("selEra"),Object.keys(ERAS).map(k=>[k,ERAS[k].name]),"tang");
+  fillSelect($("selSeason"),Object.keys(SEASONS).map(k=>[k,SEASONS[k].name]),"spring");
+  ["selFrom","selTo","selGood","selEra","selSeason","selMode"].forEach(id=>$(id).addEventListener("change",renderRoute));
+  $("btnRoute").addEventListener("click",renderRoute);
+  $("btnSwap").addEventListener("click",()=>{const a=$("selFrom").value;$("selFrom").value=$("selTo").value;$("selTo").value=a;renderRoute();});
+  $("btnCaravan").addEventListener("click",runCaravans);
+  $("map").addEventListener("click",ev=>{
+    const cv=$("map"),rect=cv.getBoundingClientRect();
+    const px=(ev.clientX-rect.left)/rect.width*cv.width,py=(ev.clientY-rect.top)/rect.height*cv.height;
+    let best=null,bd=1e9;
+    for(const c of CITIES){const x=40+c.x/100*(cv.width-80),y=30+c.y/100*(cv.height-70);
+      const d=(x-px)*(x-px)+(y-py)*(y-py);if(d<bd){bd=d;best=c;}}
+    if(best&&bd<2500){$("selTo").value=best.id;renderRoute();}
+  });
+  renderRoute();
+}
+init();
+window.__app={CITIES,EDGES,GOODS,ERAS,SEASONS,TERRAIN,CITY,GOOD,edgeBetween,legRisk,legCost,legMarkup,
+ dijkstra,findPath,pathStats,priceTable,priceAt,simulateCaravan,simulateMany,mulberry32,
+ getRoute:()=>currentRoute};
+</script>
+</body>
+</html>
